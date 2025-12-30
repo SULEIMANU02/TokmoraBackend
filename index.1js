@@ -1,0 +1,108 @@
+const express = require("express");
+const cors = require("cors");
+const ytdl = require("ytdl-core");
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+// Error handler for malformed JSON
+app.use((err, req, res, next) => {
+  if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+    return res.status(400).json({ error: "Invalid JSON in request body" });
+  }
+  next();
+});
+
+function filterMainFormats(formats) {
+  return formats
+    .filter(
+      f =>
+        f.url &&
+        f.hasAudio &&
+        f.hasVideo &&
+        f.container === "mp4"
+    )
+    .map(f => ({
+      quality: f.qualityLabel || `${f.bitrate}kbps`,
+      size: f.contentLength ? (f.contentLength / 1024 / 1024).toFixed(1) + " MB" : "Unknown",
+      url: f.url,
+      ext: "mp4"
+    }))
+    .sort((a, b) => {
+      const aSize = parseFloat(a.size);
+      const bSize = parseFloat(b.size);
+      if (isNaN(aSize)) return 1;
+      if (isNaN(bSize)) return -1;
+      return bSize - aSize;
+    })
+    .slice(0, 4);
+}
+
+app.post("/api/parse", async (req, res) => {
+  const { link } = req.body;
+  
+  if (!link) {
+    return res.status(400).json({ error: "No link provided" });
+  }
+
+  console.log("🔗 Processing:", link);
+
+  try {
+    // Validate YouTube URL
+    if (!ytdl.validateURL(link)) {
+      return res.status(400).json({ error: "Invalid YouTube URL" });
+    }
+
+    // Get video info
+    const info = await ytdl.getInfo(link);
+    console.log("✅ Video title:", info.videoDetails.title);
+
+    const formats = filterMainFormats(info.formats);
+
+    if (!formats.length) {
+      console.log("⚠️ No suitable formats found, trying fallback...");
+      
+      // Fallback: return best available format
+      const fallbackFormats = info.formats
+        .filter(f => f.url && f.hasAudio && f.hasVideo)
+        .slice(0, 3)
+        .map(f => ({
+          quality: f.qualityLabel || `${f.bitrate}kbps`,
+          size: f.contentLength ? (f.contentLength / 1024 / 1024).toFixed(1) + " MB" : "Unknown",
+          url: f.url,
+          ext: "mp4"
+        }));
+
+      if (fallbackFormats.length === 0) {
+        return res.status(400).json({
+          error: "No downloadable formats found"
+        });
+      }
+
+      return res.json({
+        title: info.videoDetails.title,
+        thumbnail: info.videoDetails.thumbnail.thumbnails[0].url,
+        formats: fallbackFormats
+      });
+    }
+
+    res.json({
+      title: info.videoDetails.title,
+      thumbnail: info.videoDetails.thumbnail.thumbnails[0].url,
+      formats
+    });
+  } catch (error) {
+    console.error("❌ Error:", error.message);
+    res.status(500).json({ 
+      error: "Failed to process video",
+      details: error.message 
+    });
+  }
+});
+
+app.listen(5000, () =>
+  console.log("🚀 Backend running on port 5000")
+);const PORT = process.env.PORT || 3000;
+app.listen(PORT, () =>
+  console.log(`🚀 Backend running on port ${PORT}`) )
